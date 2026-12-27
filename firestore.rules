@@ -1,0 +1,401 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidOptionalId(id) {
+      return id is string && (id == '' || (id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 32 && u.matches('^[a-zA-Z0-9_\\.]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true
+        || request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 300));
+    }
+
+    // --- Validation Helpers ---
+    function isValidProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'username', 'usernameLower', 'displayName', 'bio', 'avatarUrl',
+          'followersCount', 'followingCount', 'totalLikes', 'totalViews',
+          'unlockedUltraBadge', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'username', 'usernameLower', 'displayName', 'bio', 'avatarUrl',
+          'age', 'birthDate', 'onboardingCompleted',
+          'followersCount', 'followingCount', 'totalLikes', 'totalViews',
+          'unlockedUltraBadge', 'equippedBadges', 'hasAccountCode', 'usernameChangedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == uid
+        && isValidUsername(data.username)
+        && isValidUsername(data.usernameLower)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
+        && data.bio is string && data.bio.size() <= 300
+        && data.avatarUrl is string && data.avatarUrl.size() <= 350000
+        && (!('age' in data) || (data.age is int && data.age >= 1 && data.age <= 150))
+        && (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 16))
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
+        && data.followersCount is int && data.followersCount >= 0
+        && data.followingCount is int && data.followingCount >= 0
+        && data.totalLikes is int && data.totalLikes >= 0
+        && data.totalViews is int && data.totalViews >= 0
+        && data.unlockedUltraBadge is bool
+        && (!('equippedBadges' in data) || isBoundedStringList(data.equippedBadges, 3))
+        && (!('hasAccountCode' in data) || data.hasAccountCode is bool)
+        && (!('usernameChangedAt' in data) || (data.usernameChangedAt is int && data.usernameChangedAt >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountPrivate(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'theme', 'language',
+          'deletionScheduledAt', 'deletionDueAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'theme', 'language', 'customFonts', 'matureMode', 'emailVerifiedConfirmed',
+          'accountCodeHash', 'aiRequestsUsed', 'aiTokensUsed',
+          'deletionScheduledAt', 'deletionDueAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == uid
+        && data.theme in ['dark', 'light', 'system']
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 16
+        && (!('customFonts' in data) || isBoundedStringList(data.customFonts, 40))
+        && (!('matureMode' in data) || data.matureMode is bool)
+        && (!('emailVerifiedConfirmed' in data) || data.emailVerifiedConfirmed is bool)
+        && (!('accountCodeHash' in data) || (data.accountCodeHash is string && data.accountCodeHash.size() <= 128))
+        && (!('aiRequestsUsed' in data) || (data.aiRequestsUsed is int && data.aiRequestsUsed >= 0))
+        && (!('aiTokensUsed' in data) || (data.aiTokensUsed is int && data.aiTokensUsed >= 0))
+        && data.deletionScheduledAt is int && data.deletionScheduledAt >= 0
+        && data.deletionDueAt is int && data.deletionDueAt >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameRecord(data, key) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && isValidUsername(key)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPdfDocument(data, pdfId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerUsername', 'ownerName', 'title',
+          'visibility', 'allowedUids', 'allowedUsernames',
+          'tabCount', 'wordCount', 'pageSize', 'pageColor', 'margins',
+          'language', 'showPageNumbers', 'isTrashed', 'deletedAt', 'purgeAt',
+          'lastOpenedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerUsername', 'ownerName', 'title',
+          'visibility', 'allowedUids', 'allowedUsernames',
+          'tabCount', 'wordCount', 'pageSize', 'pageColor', 'margins',
+          'language', 'customFonts', 'showPageNumbers', 'indentParagraphs',
+          'isTrashed', 'deletedAt', 'purgeAt', 'lastOpenedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == pdfId
+        && isValidId(data.ownerId)
+        && data.ownerUsername is string && data.ownerUsername.size() <= 32
+        && data.ownerName is string && data.ownerName.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.visibility in ['private', 'public', 'selected']
+        && isBoundedStringList(data.allowedUids, 30)
+        && isBoundedStringList(data.allowedUsernames, 30)
+        && data.tabCount is int && data.tabCount >= 0 && data.tabCount <= 500
+        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 10000000
+        && data.pageSize in ['a4', 'a5', 'letter', 'book']
+        && data.pageColor in ['white', 'paper', 'sepia', 'night']
+        && data.margins in ['compact', 'normal', 'wide', 'book']
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 16
+        && (!('customFonts' in data) || isBoundedStringList(data.customFonts, 25))
+        && data.showPageNumbers is bool
+        && (!('indentParagraphs' in data) || data.indentParagraphs is bool)
+        && data.isTrashed is bool
+        && data.deletedAt is int && data.deletedAt >= 0
+        && data.purgeAt is int && data.purgeAt >= 0
+        && data.lastOpenedAt is int && data.lastOpenedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPdfTab(data, pdfId, tabId) {
+      return data.keys().hasAll([
+          'id', 'pdfId', 'ownerId', 'parentId', 'orderIndex',
+          'title', 'contentHtml', 'dir', 'wordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'pdfId', 'ownerId', 'parentId', 'orderIndex',
+          'title', 'contentHtml', 'dir', 'wordCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == tabId
+        && isValidId(data.pdfId) && data.pdfId == pdfId
+        && isValidId(data.ownerId)
+        && isValidOptionalId(data.parentId)
+        && data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 5000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.contentHtml is string && data.contentHtml.size() <= 600000
+        && data.dir in ['auto', 'ltr', 'rtl']
+        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 5000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPdfAsset(data, pdfId, assetId) {
+      return data.keys().hasAll([
+          'id', 'pdfId', 'ownerId', 'mimeType', 'dataUrl',
+          'width', 'height', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'pdfId', 'ownerId', 'mimeType', 'dataUrl',
+          'width', 'height', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == assetId
+        && isValidId(data.pdfId) && data.pdfId == pdfId
+        && isValidId(data.ownerId)
+        && data.mimeType in ['image/webp', 'image/jpeg', 'image/png']
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 24
+        && data.dataUrl.size() <= 850000
+        && (
+          data.dataUrl[0:23] == 'data:image/webp;base64,'
+          || data.dataUrl[0:23] == 'data:image/jpeg;base64,'
+          || data.dataUrl[0:22] == 'data:image/png;base64,'
+        )
+        && data.width is int && data.width >= 1 && data.width <= 4096
+        && data.height is int && data.height >= 1 && data.height <= 4096
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Public Creator Profiles (for @username sharing & display) ---
+    match /profiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn() && resource.data.uid is string;
+      allow create: if isVerifiedUser()
+        && isValidId(uid) && uid == request.auth.uid
+        && isValidProfile(incoming(), uid)
+        && incoming().followersCount == 0
+        && incoming().followingCount == 0
+        && incoming().totalLikes == 0
+        && incoming().totalViews == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(uid) && uid == request.auth.uid
+        && isValidProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'usernameLower', 'displayName', 'bio', 'avatarUrl',
+          'age', 'birthDate', 'onboardingCompleted', 'usernameChangedAt',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Username Directory ---
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn() && isValidUsername(usernameLower);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidUsernameRecord(incoming(), usernameLower)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isVerifiedUser()
+        && isValidUsername(usernameLower)
+        && existing().uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    // --- Private Account Settings ---
+    match /users/{uid}/private/account {
+      allow get: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(uid) && uid == request.auth.uid
+        && isValidAccountPrivate(incoming(), uid)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(uid) && uid == request.auth.uid
+        && isValidAccountPrivate(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // --- ULTRAWRITE PDF Documents ---
+    match /pdfs/{pdfId} {
+      allow get: if isSignedIn() && isValidId(pdfId) && (
+        resource == null
+        || existing().ownerId == request.auth.uid
+        || (existing().isTrashed == false && existing().visibility == 'public')
+        || (existing().isTrashed == false && existing().visibility == 'selected' && request.auth.uid in existing().allowedUids)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid
+        || (resource.data.isTrashed == false && resource.data.visibility == 'public')
+        || (resource.data.isTrashed == false && resource.data.visibility == 'selected' && request.auth.uid in resource.data.allowedUids)
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(pdfId)
+        && isValidPdfDocument(incoming(), pdfId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().isTrashed == false
+        && incoming().deletedAt == 0
+        && incoming().purgeAt == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(pdfId)
+        && isValidPdfDocument(incoming(), pdfId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'ownerUsername', 'ownerName', 'visibility', 'allowedUids',
+          'allowedUsernames', 'tabCount', 'wordCount', 'pageSize', 'pageColor',
+          'margins', 'language', 'customFonts', 'showPageNumbers',
+          'indentParagraphs', 'isTrashed', 'deletedAt', 'purgeAt',
+          'lastOpenedAt', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(pdfId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- Nested Tabs / Sub-documents (Master Gate via parent PDF) ---
+      match /tabs/{tabId} {
+        allow get: if isSignedIn() && isValidId(pdfId) && isValidId(tabId) && (
+          get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'public'
+          )
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'selected'
+            && request.auth.uid in get(/databases/$(database)/documents/pdfs/$(pdfId)).data.allowedUids
+          )
+        );
+        allow list: if isSignedIn() && isValidId(pdfId) && (
+          get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'public'
+          )
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'selected'
+            && request.auth.uid in get(/databases/$(database)/documents/pdfs/$(pdfId)).data.allowedUids
+          )
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(pdfId) && isValidId(tabId)
+          && isValidPdfTab(incoming(), pdfId, tabId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(pdfId) && isValidId(tabId)
+          && isValidPdfTab(incoming(), pdfId, tabId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().pdfId == existing().pdfId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'parentId', 'orderIndex', 'title', 'contentHtml', 'dir', 'wordCount', 'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(pdfId) && isValidId(tabId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid;
+      }
+
+      // --- Nested Synced PDF Assets / Images (Master Gate via parent PDF) ---
+      match /assets/{assetId} {
+        allow get: if isSignedIn() && isValidId(pdfId) && isValidId(assetId) && (
+          get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'public'
+          )
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'selected'
+            && request.auth.uid in get(/databases/$(database)/documents/pdfs/$(pdfId)).data.allowedUids
+          )
+        );
+        allow list: if isSignedIn() && isValidId(pdfId) && (
+          get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'public'
+          )
+          || (
+            get(/databases/$(database)/documents/pdfs/$(pdfId)).data.isTrashed == false
+            && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.visibility == 'selected'
+            && request.auth.uid in get(/databases/$(database)/documents/pdfs/$(pdfId)).data.allowedUids
+          )
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(pdfId) && isValidId(assetId)
+          && isValidPdfAsset(incoming(), pdfId, assetId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(pdfId) && isValidId(assetId)
+          && isValidPdfAsset(incoming(), pdfId, assetId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().pdfId == existing().pdfId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'mimeType', 'dataUrl', 'width', 'height', 'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(pdfId) && isValidId(assetId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/pdfs/$(pdfId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}
